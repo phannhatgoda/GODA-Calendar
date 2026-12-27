@@ -333,8 +333,11 @@ final class CalendarSyncManager: ObservableObject {
                 settings.save()
             }
             eventStore.refreshSourcesIfNecessary()
+            // Re-read EventKit immediately using cached ICS so the UI updates instantaneously.
             Task {
-                await syncAll(forceICSFetch: true)
+                await syncAll(forceICSFetch: false)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                eventStore.refreshSourcesIfNecessary()
             }
             return nil
         } catch {
@@ -355,6 +358,10 @@ final class CalendarSyncManager: ObservableObject {
         guard let ekEvent = eventStore.event(withIdentifier: eventID) else {
             settings.createdEventIDs.remove(eventID)
             settings.save()
+            events.removeAll { item in
+                if case .eventKit(_, let id) = item.source { return id == eventID }
+                return false
+            }
             Task { await syncAll(forceICSFetch: false) }
             return "Sự kiện không còn tồn tại trong Lịch macOS."
         }
@@ -362,12 +369,22 @@ final class CalendarSyncManager: ObservableObject {
             return "Lịch này chỉ cho phép xem, không thể xoá."
         }
         do {
+            // Remove from EventKit and immediately drop from UI (optimistic update, 0ms latency)
             try eventStore.remove(ekEvent, span: .thisEvent, commit: true)
             settings.createdEventIDs.remove(eventID)
             settings.save()
+            events.removeAll { item in
+                if case .eventKit(_, let id) = item.source { return id == eventID }
+                return false
+            }
+
+            // Force macOS calaccessd to push the deletion to Google / iCloud immediately,
+            // without waiting on external ICS network fetches.
             eventStore.refreshSourcesIfNecessary()
             Task {
-                await syncAll(forceICSFetch: true)
+                await syncAll(forceICSFetch: false)
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+                eventStore.refreshSourcesIfNecessary()
             }
             return nil
         } catch {
