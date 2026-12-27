@@ -103,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         hostingView.wantsLayer = true
         hostingView.layer?.backgroundColor = NSColor.clear.cgColor
 
-        widgetWindow = WidgetWindow(settings: settings, contentView: hostingView)
+        widgetWindow = WidgetWindow(settings: settings, uiState: widgetUIState, contentView: hostingView)
         widgetWindow.delegate = self
     }
 

@@ -23,20 +23,26 @@ final class DraggableVisualEffectView: NSVisualEffectView {
 
 final class WidgetWindow: NSWindow {
     private let settings: SettingsStore
+    private let uiState: WidgetViewState
     private var isApplyingFrame = false
 
-    // Manual drag tracking so dragging works smoothly from anywhere on the widget
-    // (including over SwiftUI day cells, text, and NSVisualEffectView).
+    // Manual drag tracking so dragging works smoothly from anywhere outside the day grid
+    // (or with Option/Command held anywhere), while dragging across day cells selects a
+    // multi-day event range just like Google Calendar.
     private var trackingPotentialDrag = false
     private var didStartWindowDrag = false
+    private var trackingDateRangeSelection = false
+    private var didDragDateRange = false
+    private var rangeAnchorDate: Date?
     private var isResizingEdge = false
     private var dragStartMouseScreen: NSPoint = .zero
     private var dragStartWindowOrigin: NSPoint = .zero
     private let resizeEdgeInset: CGFloat = 9.0
     private let dragThreshold: CGFloat = 4.5
 
-    init(settings: SettingsStore, contentView: NSView) {
+    init(settings: SettingsStore, uiState: WidgetViewState, contentView: NSView) {
         self.settings = settings
+        self.uiState = uiState
         let initialSize = NSSize(width: settings.windowWidth, height: settings.windowHeight)
         let screenFrame = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 900)
         let origin: NSPoint
@@ -82,32 +88,77 @@ final class WidgetWindow: NSWindow {
     override func sendEvent(_ event: NSEvent) {
         switch event.type {
         case .leftMouseDown:
-            if !settings.isLocked && attachedSheet == nil {
+            if attachedSheet == nil {
                 let loc = event.locationInWindow
-                let inResizeEdge = loc.x <= resizeEdgeInset ||
-                                   loc.x >= frame.width - resizeEdgeInset ||
-                                   loc.y <= resizeEdgeInset ||
-                                   loc.y >= frame.height - resizeEdgeInset
+                let inResizeEdge = !settings.isLocked && (
+                    loc.x <= resizeEdgeInset ||
+                    loc.x >= frame.width - resizeEdgeInset ||
+                    loc.y <= resizeEdgeInset ||
+                    loc.y >= frame.height - resizeEdgeInset
+                )
+                let holdingMoveModifier = event.modifierFlags.contains(.option) || event.modifierFlags.contains(.command)
+                let hitDayDate = holdingMoveModifier ? nil : uiState.date(atAppKitPoint: loc, windowHeight: frame.height)
+
                 if inResizeEdge {
                     isResizingEdge = true
                     trackingPotentialDrag = false
                     didStartWindowDrag = false
-                } else {
+                    trackingDateRangeSelection = false
+                    didDragDateRange = false
+                    rangeAnchorDate = nil
+                } else if let dayDate = hitDayDate {
                     isResizingEdge = false
+                    trackingPotentialDrag = false
+                    didStartWindowDrag = false
+                    trackingDateRangeSelection = true
+                    didDragDateRange = false
+                    rangeAnchorDate = dayDate
+                    dragStartMouseScreen = NSEvent.mouseLocation
+                } else if !settings.isLocked {
+                    isResizingEdge = false
+                    trackingDateRangeSelection = false
+                    didDragDateRange = false
+                    rangeAnchorDate = nil
                     trackingPotentialDrag = true
                     didStartWindowDrag = false
                     dragStartMouseScreen = NSEvent.mouseLocation
                     dragStartWindowOrigin = frame.origin
+                } else {
+                    isResizingEdge = false
+                    trackingPotentialDrag = false
+                    didStartWindowDrag = false
+                    trackingDateRangeSelection = false
+                    didDragDateRange = false
+                    rangeAnchorDate = nil
                 }
             } else {
                 isResizingEdge = false
                 trackingPotentialDrag = false
                 didStartWindowDrag = false
+                trackingDateRangeSelection = false
+                didDragDateRange = false
+                rangeAnchorDate = nil
             }
             super.sendEvent(event)
 
         case .leftMouseDragged:
-            if trackingPotentialDrag && !isResizingEdge && !settings.isLocked {
+            if trackingDateRangeSelection, let anchor = rangeAnchorDate {
+                let currentMouse = NSEvent.mouseLocation
+                let dist = hypot(currentMouse.x - dragStartMouseScreen.x, currentMouse.y - dragStartMouseScreen.y)
+                let hovered = uiState.date(atAppKitPoint: event.locationInWindow, windowHeight: frame.height)
+                if !didDragDateRange && (dist >= dragThreshold || (hovered != nil && hovered != anchor)) {
+                    didDragDateRange = true
+                    uiState.dragSelectionStart = anchor
+                    uiState.dragSelectionEnd = hovered ?? anchor
+                } else if didDragDateRange, let hovered = hovered {
+                    if uiState.dragSelectionEnd != hovered {
+                        uiState.dragSelectionEnd = hovered
+                    }
+                }
+                if didDragDateRange {
+                    return
+                }
+            } else if trackingPotentialDrag && !isResizingEdge && !settings.isLocked {
                 let currentMouse = NSEvent.mouseLocation
                 let dx = currentMouse.x - dragStartMouseScreen.x
                 let dy = currentMouse.y - dragStartMouseScreen.y
@@ -126,11 +177,32 @@ final class WidgetWindow: NSWindow {
             super.sendEvent(event)
 
         case .leftMouseUp:
-            let wasDragging = didStartWindowDrag
+            let wasDraggingWindow = didStartWindowDrag
+            let wasDraggingRange = didDragDateRange
+            let start = uiState.dragSelectionStart ?? rangeAnchorDate
+            let end = uiState.dragSelectionEnd ?? rangeAnchorDate
+
             trackingPotentialDrag = false
             didStartWindowDrag = false
+            trackingDateRangeSelection = false
+            didDragDateRange = false
+            rangeAnchorDate = nil
             isResizingEdge = false
-            if wasDragging {
+
+            if wasDraggingRange {
+                uiState.dragSelectionStart = nil
+                uiState.dragSelectionEnd = nil
+                if let s = start, let e = end {
+                    let lo = min(s, e)
+                    let hi = max(s, e)
+                    uiState.selectedDate = lo
+                    if !Calendar.current.isDate(lo, inSameDayAs: hi) {
+                        uiState.openQuickAdd(startDate: lo, endDate: hi, defaultAllDay: true)
+                    }
+                }
+                return
+            }
+            if wasDraggingWindow {
                 persistCurrentFrame()
                 return
             }

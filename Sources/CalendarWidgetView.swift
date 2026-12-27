@@ -16,6 +16,13 @@ struct CalendarDayItem: Identifiable {
     }
 }
 
+struct DayFramePreferenceKey: PreferenceKey {
+    static var defaultValue: [Date: CGRect] = [:]
+    static func reduce(value: inout [Date: CGRect], nextValue: () -> [Date: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
+    }
+}
+
 final class WidgetViewState: ObservableObject {
     @Published var displayedMonth: Date = Calendar.current.startOfDay(for: Date())
     @Published var selectedDate: Date = Calendar.current.startOfDay(for: Date())
@@ -23,7 +30,45 @@ final class WidgetViewState: ObservableObject {
     @Published var showDayPopover: Bool = false
     @Published var showQuickAddSheet: Bool = false
     @Published var todayAnchor: Date = Calendar.current.startOfDay(for: Date())
+    @Published var dragSelectionStart: Date? = nil
+    @Published var dragSelectionEnd: Date? = nil
+
+    // Non-published cache updated via PreferenceKey so layout updates never trigger redraw loops.
+    var dayCellFramesTopLeft: [Date: CGRect] = [:]
     let quickAddForm = QuickAddState()
+
+    func date(atAppKitPoint point: NSPoint, windowHeight: CGFloat) -> Date? {
+        let topLeftPoint = CGPoint(x: point.x, y: windowHeight - point.y)
+        for (date, frame) in dayCellFramesTopLeft {
+            if frame.contains(topLeftPoint) {
+                return date
+            }
+        }
+        return nil
+    }
+
+    func isDateInDragSelection(_ date: Date) -> Bool {
+        guard let s = dragSelectionStart, let e = dragSelectionEnd else { return false }
+        let cal = Calendar.current
+        let d = cal.startOfDay(for: date)
+        let lo = cal.startOfDay(for: min(s, e))
+        let hi = cal.startOfDay(for: max(s, e))
+        return d >= lo && d <= hi
+    }
+
+    func openQuickAdd(startDate: Date, endDate: Date, defaultAllDay: Bool = false) {
+        let cal = Calendar.current
+        let lo = cal.startOfDay(for: min(startDate, endDate))
+        let hi = cal.startOfDay(for: max(startDate, endDate))
+        quickAddForm.title = ""
+        quickAddForm.startDate = lo
+        quickAddForm.endDate = hi
+        quickAddForm.isAllDay = defaultAllDay
+        quickAddForm.notes = ""
+        quickAddForm.errorMessage = nil
+        showDayPopover = false
+        showQuickAddSheet = true
+    }
 }
 
 struct CalendarWidgetView: View {
@@ -157,6 +202,10 @@ struct CalendarWidgetView: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .coordinateSpace(name: "widgetRoot")
+            .onPreferenceChange(DayFramePreferenceKey.self) { frames in
+                uiState.dayCellFramesTopLeft = frames
+            }
             .onHover { hovering in
                 withAnimation(.easeInOut(duration: 0.16)) {
                     uiState.isHovering = hovering
@@ -165,7 +214,6 @@ struct CalendarWidgetView: View {
         }
         .sheet(isPresented: $uiState.showQuickAddSheet) {
             QuickAddEventView(
-                date: uiState.selectedDate,
                 syncManager: syncManager,
                 form: uiState.quickAddForm,
                 onDismiss: { uiState.showQuickAddSheet = false }
@@ -185,7 +233,9 @@ struct CalendarWidgetView: View {
             Button("Đồng bộ lịch ngay") {
                 Task { await syncManager.syncAll(forceICSFetch: true) }
             }
-            Button("Thêm sự kiện...") { uiState.showQuickAddSheet = true }
+            Button("Thêm sự kiện...") {
+                uiState.openQuickAdd(startDate: uiState.selectedDate, endDate: uiState.selectedDate, defaultAllDay: false)
+            }
             Divider()
             Button(settings.isLocked ? "Mở khoá widget" : "Khoá vị trí & kích thước") {
                 settings.isLocked.toggle()
@@ -364,11 +414,20 @@ struct CalendarWidgetView: View {
                                     item: item,
                                     events: dayEvents,
                                     isSelected: calendar.isDate(item.date, inSameDayAs: uiState.selectedDate),
+                                    isInDragRange: uiState.isDateInDragSelection(item.date),
                                     isCompact: isCompact,
                                     showEventPills: showPills,
                                     scale: scale,
                                     cellHeight: cellHeight,
                                     settings: settings
+                                )
+                                .background(
+                                    GeometryReader { cellGeo in
+                                        Color.clear.preference(
+                                            key: DayFramePreferenceKey.self,
+                                            value: [calendar.startOfDay(for: item.date): cellGeo.frame(in: .named("widgetRoot"))]
+                                        )
+                                    }
                                 )
                                 .contentShape(Rectangle())
                                 .onTapGesture {
@@ -393,8 +452,7 @@ struct CalendarWidgetView: View {
                                         events: dayEvents,
                                         syncManager: syncManager,
                                         onAddEvent: {
-                                            uiState.showDayPopover = false
-                                            uiState.showQuickAddSheet = true
+                                            uiState.openQuickAdd(startDate: item.date, endDate: item.date, defaultAllDay: false)
                                         }
                                     )
                                 }
@@ -463,7 +521,7 @@ struct CalendarWidgetView: View {
                 }
                 Spacer()
                 Button {
-                    uiState.showQuickAddSheet = true
+                    uiState.openQuickAdd(startDate: uiState.selectedDate, endDate: uiState.selectedDate, defaultAllDay: false)
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 11, weight: .bold))
@@ -671,6 +729,7 @@ struct DayCellView: View {
     let item: CalendarDayItem
     let events: [UnifiedCalendarEvent]
     let isSelected: Bool
+    var isInDragRange: Bool = false
     let isCompact: Bool
     let showEventPills: Bool
     let scale: Double
@@ -783,6 +842,17 @@ struct DayCellView: View {
                 if item.isToday {
                     RoundedRectangle(cornerRadius: isCompact ? 8 : 10, style: .continuous)
                         .fill(settings.accentColor.color)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: isCompact ? 8 : 10, style: .continuous)
+                                .strokeBorder(isInDragRange ? settings.textColor.color : Color.clear, lineWidth: 1.5)
+                        )
+                } else if isInDragRange {
+                    RoundedRectangle(cornerRadius: isCompact ? 8 : 10, style: .continuous)
+                        .fill(settings.accentColor.withAlpha(0.28))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: isCompact ? 8 : 10, style: .continuous)
+                                .strokeBorder(settings.accentColor.withAlpha(0.75), lineWidth: 1.2)
+                        )
                 } else if isSelected {
                     RoundedRectangle(cornerRadius: isCompact ? 8 : 10, style: .continuous)
                         .fill(settings.accentColor.withAlpha(0.12))
@@ -974,6 +1044,8 @@ struct DayDetailPopover: View {
 
 final class QuickAddState: ObservableObject {
     @Published var title: String = ""
+    @Published var startDate: Date = Calendar.current.startOfDay(for: Date())
+    @Published var endDate: Date = Calendar.current.startOfDay(for: Date())
     @Published var isAllDay: Bool = false
     @Published var startTime: Date = Date()
     @Published var durationMinutes: Int = 60
@@ -983,7 +1055,6 @@ final class QuickAddState: ObservableObject {
 }
 
 struct QuickAddEventView: View {
-    let date: Date
     @ObservedObject var syncManager: CalendarSyncManager
     @ObservedObject var form: QuickAddState
     let onDismiss: () -> Void
@@ -992,10 +1063,28 @@ struct QuickAddEventView: View {
         syncManager.availableCalendars.filter(\.allowsModifications)
     }
 
+    private var daySpanCount: Int {
+        let cal = Calendar.current
+        let lo = cal.startOfDay(for: min(form.startDate, form.endDate))
+        let hi = cal.startOfDay(for: max(form.startDate, form.endDate))
+        return (cal.dateComponents([.day], from: lo, to: hi).day ?? 0) + 1
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Thêm sự kiện nhanh")
-                .font(.headline)
+            HStack {
+                Text(daySpanCount > 1 ? "Thêm sự kiện dài ngày (\(daySpanCount) ngày)" : "Thêm sự kiện nhanh")
+                    .font(.headline)
+                Spacer()
+                if daySpanCount > 1 {
+                    Text("\(daySpanCount) ngày")
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.accentColor.opacity(0.16)))
+                        .foregroundColor(.accentColor)
+                }
+            }
 
             if !syncManager.hasFullAccess {
                 VStack(alignment: .leading, spacing: 6) {
@@ -1010,17 +1099,29 @@ struct QuickAddEventView: View {
                 TextField("Tên sự kiện", text: $form.title)
                     .textFieldStyle(.roundedBorder)
 
+                HStack(spacing: 12) {
+                    DatePicker("Từ ngày", selection: $form.startDate, displayedComponents: .date)
+                        .onChange(of: form.startDate) { _, newStart in
+                            if form.endDate < newStart {
+                                form.endDate = newStart
+                            }
+                        }
+                    DatePicker("Đến ngày", selection: $form.endDate, in: form.startDate..., displayedComponents: .date)
+                }
+
                 Toggle("Cả ngày", isOn: $form.isAllDay)
 
                 if !form.isAllDay {
                     HStack {
                         DatePicker("Giờ bắt đầu", selection: $form.startTime, displayedComponents: .hourAndMinute)
-                        Picker("Thời lượng", selection: $form.durationMinutes) {
-                            Text("30p").tag(30)
-                            Text("1 giờ").tag(60)
-                            Text("2 giờ").tag(120)
+                        if daySpanCount == 1 {
+                            Picker("Thời lượng", selection: $form.durationMinutes) {
+                                Text("30p").tag(30)
+                                Text("1 giờ").tag(60)
+                                Text("2 giờ").tag(120)
+                            }
+                            .frame(width: 110)
                         }
-                        .frame(width: 110)
                     }
                 }
 
@@ -1050,7 +1151,8 @@ struct QuickAddEventView: View {
                     let comps = cal.dateComponents([.hour, .minute], from: form.startTime)
                     let err = syncManager.createQuickEvent(
                         title: form.title,
-                        date: date,
+                        startDate: form.startDate,
+                        endDate: form.endDate,
                         startHour: comps.hour ?? 9,
                         startMinute: comps.minute ?? 0,
                         durationMinutes: form.durationMinutes,
@@ -1069,9 +1171,11 @@ struct QuickAddEventView: View {
             }
         }
         .padding(16)
-        .frame(width: 340)
+        .frame(width: 390)
         .onAppear {
-            form.selectedCalendarID = writableCalendars.first?.id ?? ""
+            if form.selectedCalendarID.isEmpty || !writableCalendars.contains(where: { $0.id == form.selectedCalendarID }) {
+                form.selectedCalendarID = writableCalendars.first?.id ?? ""
+            }
         }
     }
 }

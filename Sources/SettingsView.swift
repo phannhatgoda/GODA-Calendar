@@ -475,7 +475,8 @@ struct SettingsView: View {
 
                 groupCard(title: "Mẹo sử dụng") {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("• Kéo bất kỳ vùng trống nào trên widget để di chuyển.")
+                        Text("• Kéo giữ chuột qua nhiều ngày trên lưới lịch để thêm sự kiện dài ngày (giống Google Calendar).")
+                        Text("• Kéo ở thanh tiêu đề, viền ngoài hoặc panel bên phải (hoặc giữ ⌥/⌘ khi kéo) để di chuyển widget.")
                         Text("• Rê chuột ra cạnh hoặc góc widget để kéo đổi kích thước tự do.")
                         Text("• Bấm chuột phải lên widget hoặc icon trên thanh Menu Bar để tuỳ chỉnh nhanh.")
                         Text("• Bấm đúp vào một sự kiện để mở app Lịch hoặc link cuộc họp / GODA OPS.")

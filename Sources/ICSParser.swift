@@ -34,10 +34,20 @@ struct UnifiedCalendarEvent: Identifiable, Equatable {
 
     var timeLabel: String {
         if isAllDay {
+            let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: startDate), to: Calendar.current.startOfDay(for: endDate)).day ?? 1
+            if days > 1 {
+                return "Cả ngày · \(days) ngày"
+            }
             return "Cả ngày"
         }
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
+        let cal = Calendar.current
+        if !cal.isDate(startDate, inSameDayAs: endDate) {
+            let df = DateFormatter()
+            df.dateFormat = "dd/MM HH:mm"
+            return "\(df.string(from: startDate)) – \(df.string(from: endDate))"
+        }
         return "\(formatter.string(from: startDate)) – \(formatter.string(from: endDate))"
     }
 

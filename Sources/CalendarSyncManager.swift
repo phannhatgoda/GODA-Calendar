@@ -263,7 +263,8 @@ final class CalendarSyncManager: ObservableObject {
 
     func createQuickEvent(
         title: String,
-        date: Date,
+        startDate: Date,
+        endDate: Date,
         startHour: Int,
         startMinute: Int,
         durationMinutes: Int,
@@ -294,19 +295,35 @@ final class CalendarSyncManager: ObservableObject {
         event.timeZone = Calendar.current.timeZone
 
         let cal = Calendar.current
+        let normalizedStart = cal.startOfDay(for: min(startDate, endDate))
+        let normalizedEnd = cal.startOfDay(for: max(startDate, endDate))
+
         if isAllDay {
-            let start = cal.startOfDay(for: date)
             event.isAllDay = true
-            event.startDate = start
-            event.endDate = cal.date(byAdding: .day, value: 1, to: start) ?? start
-        } else {
-            var comps = cal.dateComponents([.year, .month, .day], from: date)
+            event.startDate = normalizedStart
+            // EventKit / iCal end date for all-day events is exclusive midnight after the last day.
+            event.endDate = cal.date(byAdding: .day, value: 1, to: normalizedEnd) ?? normalizedEnd
+        } else if normalizedStart == normalizedEnd {
+            var comps = cal.dateComponents([.year, .month, .day], from: normalizedStart)
             comps.hour = startHour
             comps.minute = startMinute
-            let start = cal.date(from: comps) ?? date
+            let start = cal.date(from: comps) ?? startDate
             event.isAllDay = false
             event.startDate = start
             event.endDate = cal.date(byAdding: .minute, value: max(15, durationMinutes), to: start) ?? start
+        } else {
+            var sComps = cal.dateComponents([.year, .month, .day], from: normalizedStart)
+            sComps.hour = startHour
+            sComps.minute = startMinute
+            let start = cal.date(from: sComps) ?? startDate
+            var eComps = cal.dateComponents([.year, .month, .day], from: normalizedEnd)
+            eComps.hour = startHour
+            eComps.minute = startMinute
+            let baseEnd = cal.date(from: eComps) ?? endDate
+            let end = max(baseEnd, cal.date(byAdding: .minute, value: max(15, durationMinutes), to: start) ?? baseEnd)
+            event.isAllDay = false
+            event.startDate = start
+            event.endDate = end
         }
 
         do {
