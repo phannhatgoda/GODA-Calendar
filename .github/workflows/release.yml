@@ -1,0 +1,36 @@
+name: Release GODA Calendar
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Extract version from tag
+        id: ver
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Build Universal App, ZIP & DMG
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+          BUILD_NUMBER: ${{ github.run_number }}
+          GITHUB_REPO: ${{ github.repository }}
+        run: |
+          chmod +x build.sh
+          ./build.sh --universal --dist
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/GODA-Calendar-${{ steps.ver.outputs.version }}.zip
+            dist/GODA-Calendar-${{ steps.ver.outputs.version }}.dmg
+          generate_release_notes: true
