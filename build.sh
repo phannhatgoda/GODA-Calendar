@@ -289,7 +289,62 @@ cat > "$CONTENTS_DIR/Info.plist" << EOF
 </plist>
 EOF
 
+echo "==> Building GODA Calendar Screen Saver (.saver)..."
+SAVER_NAME="GODA Calendar"
+SAVER_ID="com.goda.calendar.screensaver"
+SAVER_BUNDLE="$RESOURCES_DIR/$SAVER_NAME.saver"
+SAVER_MACOS="$SAVER_BUNDLE/Contents/MacOS"
+mkdir -p "$SAVER_MACOS"
+
+SAVER_FRAMEWORKS=(
+  -framework AppKit
+  -framework ScreenSaver
+  -framework Foundation
+)
+
+if [[ "$UNIVERSAL" == true ]]; then
+  swiftc -swift-version 5 -O -emit-library -Xlinker -bundle -target arm64-apple-macosx14.0 "${SAVER_FRAMEWORKS[@]}" \
+    -o "$BUILD_DIR/saver-arm64" "$ROOT_DIR/ScreenSaver/GODACalendarScreenSaver.swift" "$ROOT_DIR/Sources/LunarCalendar.swift"
+  swiftc -swift-version 5 -O -emit-library -Xlinker -bundle -target x86_64-apple-macosx14.0 "${SAVER_FRAMEWORKS[@]}" \
+    -o "$BUILD_DIR/saver-x86_64" "$ROOT_DIR/ScreenSaver/GODACalendarScreenSaver.swift" "$ROOT_DIR/Sources/LunarCalendar.swift"
+  lipo -create "$BUILD_DIR/saver-arm64" "$BUILD_DIR/saver-x86_64" -output "$SAVER_MACOS/$SAVER_NAME"
+  rm -f "$BUILD_DIR/saver-arm64" "$BUILD_DIR/saver-x86_64"
+else
+  swiftc -swift-version 5 -O -emit-library -Xlinker -bundle -target arm64-apple-macosx14.0 "${SAVER_FRAMEWORKS[@]}" \
+    -o "$SAVER_MACOS/$SAVER_NAME" "$ROOT_DIR/ScreenSaver/GODACalendarScreenSaver.swift" "$ROOT_DIR/Sources/LunarCalendar.swift"
+fi
+
+cat > "$SAVER_BUNDLE/Contents/Info.plist" << EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>vi</string>
+    <key>CFBundleExecutable</key>
+    <string>$SAVER_NAME</string>
+    <key>CFBundleIdentifier</key>
+    <string>$SAVER_ID</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleName</key>
+    <string>$SAVER_NAME</string>
+    <key>CFBundlePackageType</key>
+    <string>BNDL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>$VERSION</string>
+    <key>CFBundleVersion</key>
+    <string>$BUILD_NUMBER</string>
+    <key>NSPrincipalClass</key>
+    <string>GODACalendarScreenSaverView</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>14.0</string>
+</dict>
+</plist>
+EOF
+
 echo "==> Signing app bundle (ad-hoc)..."
+codesign --force --sign - "$SAVER_BUNDLE"
 codesign --force --deep --sign - "$APP_BUNDLE"
 codesign --verify --deep --strict "$APP_BUNDLE"
 

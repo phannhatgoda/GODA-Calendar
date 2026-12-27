@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
     private var settingsWindow: NSWindow?
     private var statusItem: NSStatusItem!
     private var visibilityMenuItem: NSMenuItem?
+    private var todayMenuItem: NSMenuItem?
     private var lockMenuItem: NSMenuItem?
     private var updateMenuItem: NSMenuItem?
 
@@ -119,25 +120,103 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         updateMenuStates()
     }
 
+    private func formatTodayMenuTitle(_ date: Date = Date()) -> String {
+        let cal = Calendar.current
+        let weekday = cal.component(.weekday, from: date)
+        let weekdayLabel: String
+        switch weekday {
+        case 1: weekdayLabel = "CN"
+        case 2: weekdayLabel = "T2"
+        case 3: weekdayLabel = "T3"
+        case 4: weekdayLabel = "T4"
+        case 5: weekdayLabel = "T5"
+        case 6: weekdayLabel = "T6"
+        case 7: weekdayLabel = "T7"
+        default: weekdayLabel = ""
+        }
+        let day = cal.component(.day, from: date)
+        let month = cal.component(.month, from: date)
+        let year = cal.component(.year, from: date)
+        let dateStr = String(format: "%02d/%02d/%04d", day, month, year)
+        return "Hôm nay, \(weekdayLabel), \(dateStr)"
+    }
+
+    private func makeMenuBarCalendarIcon(day: Int) -> NSImage {
+        let size = NSSize(width: 22, height: 18)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.black.set()
+
+            // Outer rounded calendar frame (slightly inset to keep stroke crisp on 2x Retina)
+            let frameRect = NSRect(x: 1.0, y: 1.0, width: rect.width - 2.0, height: rect.height - 2.5)
+            let radius: CGFloat = 3.5
+            let framePath = NSBezierPath(roundedRect: frameRect, xRadius: radius, yRadius: radius)
+            framePath.lineWidth = 1.6
+            framePath.stroke()
+
+            // Solid top header band (clipped to the rounded outer frame)
+            NSGraphicsContext.saveGraphicsState()
+            framePath.addClip()
+            let headerHeight: CGFloat = 4.5
+            let headerRect = NSRect(
+                x: frameRect.minX,
+                y: frameRect.maxY - headerHeight,
+                width: frameRect.width,
+                height: headerHeight
+            )
+            NSColor.black.setFill()
+            NSBezierPath(rect: headerRect).fill()
+            NSGraphicsContext.restoreGraphicsState()
+
+            // Day number centered cleanly in the body below the header
+            let text = "\(day)" as NSString
+            let fontSize: CGFloat = day >= 10 ? 9.8 : 10.6
+            let font = NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold)
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: NSColor.black,
+            ]
+            let textSize = text.size(withAttributes: attrs)
+            let bodyRect = NSRect(
+                x: frameRect.minX,
+                y: frameRect.minY,
+                width: frameRect.width,
+                height: frameRect.height - headerHeight
+            )
+            let drawOrigin = NSPoint(
+                x: bodyRect.midX - textSize.width / 2.0,
+                y: bodyRect.midY - textSize.height / 2.0 - 0.1
+            )
+            text.draw(at: drawOrigin, withAttributes: attrs)
+
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "GODA Calendar — ngày \(day)"
+        return image
+    }
+
+    private func refreshDayIndicators() {
+        let now = Date()
+        let day = Calendar.current.component(.day, from: now)
+        let title = formatTodayMenuTitle(now)
+        if let button = statusItem?.button {
+            button.image = makeMenuBarCalendarIcon(day: day)
+            button.title = ""
+            button.toolTip = "GODA Calendar — \(title)"
+        }
+        todayMenuItem?.title = title
+        LockScreenManager.shared.writeScreenSaverSnapshot(events: syncManager.events, date: now)
+    }
+
     private func setupStatusBarItem() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = statusItem.button {
-            let day = Calendar.current.component(.day, from: Date())
-            if let img = NSImage(systemSymbolName: "\(day).square", accessibilityDescription: "Lịch Âm Dương") ??
-                         NSImage(systemSymbolName: "calendar", accessibilityDescription: "Lịch Âm Dương") {
-                img.isTemplate = true
-                button.image = img
-            } else {
-                button.title = "\(day)"
-            }
-            button.toolTip = "GODA Calendar — Lịch Âm Dương"
-        }
 
         let menu = NSMenu()
         menu.delegate = self
-        let todayItem = NSMenuItem(title: "Về hôm nay", action: #selector(jumpToToday), keyEquivalent: "t")
+        let todayItem = NSMenuItem(title: formatTodayMenuTitle(), action: #selector(jumpToToday), keyEquivalent: "t")
         todayItem.target = self
         menu.addItem(todayItem)
+        todayMenuItem = todayItem
 
         let toggleItem = NSMenuItem(title: "Ẩn widget", action: #selector(toggleWidgetVisibility), keyEquivalent: "h")
         toggleItem.target = self
@@ -183,21 +262,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
         menu.addItem(quitItem)
 
         statusItem.menu = menu
+        refreshDayIndicators()
         updateMenuStates()
 
-        // Update menu bar day icon when day changes
+        // Update menu bar icon & "Hôm nay, ..." label when day changes or Mac wakes up
         NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
-                let day = Calendar.current.component(.day, from: Date())
-                if let img = NSImage(systemSymbolName: "\(day).square", accessibilityDescription: "Lịch Âm Dương") {
-                    img.isTemplate = true
-                    self?.statusItem.button?.image = img
-                }
+                self?.refreshDayIndicators()
+            }
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshDayIndicators()
             }
         }
     }
 
     private func updateMenuStates() {
+        todayMenuItem?.title = formatTodayMenuTitle()
         visibilityMenuItem?.title = settings.isWidgetVisible ? "Ẩn widget" : "Hiện widget"
         lockMenuItem?.state = settings.isLocked ? .on : .off
         if let ver = updateManager.availableVersion {
@@ -297,6 +379,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSMe
 
     // MARK: - NSMenuDelegate
     func menuWillOpen(_ menu: NSMenu) {
+        refreshDayIndicators()
         updateMenuStates()
     }
 

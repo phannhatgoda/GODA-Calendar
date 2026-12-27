@@ -234,6 +234,7 @@ final class CalendarSyncManager: ObservableObject {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
         syncStatusText = "Đồng bộ lúc \(formatter.string(from: Date())) · \(combined.count) sự kiện"
+        LockScreenManager.shared.writeScreenSaverSnapshot(events: combined, date: Date())
     }
 
     func addICSSubscription(name: String, urlString: String, color: CodableColor) async -> String? {

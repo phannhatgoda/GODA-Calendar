@@ -13,6 +13,7 @@ struct SettingsView: View {
     @ObservedObject var settings: SettingsStore
     @ObservedObject var syncManager: CalendarSyncManager
     @ObservedObject var updateManager: UpdateManager
+    @ObservedObject var lockScreen = LockScreenManager.shared
     @ObservedObject var form: SettingsFormState
 
     var body: some View {
@@ -471,6 +472,71 @@ struct SettingsView: View {
                         }
                     }
                     .padding(.top, 4)
+                }
+
+                groupCard(title: "Màn hình khoá & Màn hình chờ") {
+                    Text("macOS không cho app bên thứ 3 đặt cửa sổ trực tiếp lên màn hình khoá mật khẩu. Bạn có thể dùng 2 cách native dưới đây:")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("1. Dòng chữ trên màn hình khoá")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(lockScreen.currentLoginText.isEmpty
+                             ? "Chưa bật. Khi bật, macOS sẽ hỏi mật khẩu máy 1 lần để ghi dòng chữ hệ thống."
+                             : "Đang hiện: \"\(lockScreen.currentLoginText)\"")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        HStack(spacing: 8) {
+                            Button("Cập nhật theo hôm nay") {
+                                let text = lockScreen.formatLockScreenMessage(events: syncManager.events(on: Date()))
+                                lockScreen.applyLoginWindowText(text)
+                            }
+                            if !lockScreen.currentLoginText.isEmpty {
+                                Button("Gỡ bỏ", role: .destructive) {
+                                    lockScreen.clearLoginWindowText()
+                                }
+                            }
+                        }
+                        if !lockScreen.loginTextStatus.isEmpty {
+                            Text(lockScreen.loginTextStatus)
+                                .font(.caption2)
+                                .foregroundColor(.accentColor)
+                        }
+                    }
+
+                    Divider()
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("2. Màn hình chờ Lịch Âm Dương (Screen Saver)")
+                            .font(.system(size: 12, weight: .semibold))
+                        Text(lockScreen.isScreenSaverInstalled
+                             ? "Đã cài \"GODA Calendar.saver\". Hiển thị giờ, lịch dương/âm và sự kiện hôm nay khi máy nghỉ."
+                             : "Cài gói màn hình chờ chính chủ của GODA Calendar vào ~/Library/Screen Savers/.")
+                            .font(.caption)
+                            .foregroundColor(.secondary)
+                        HStack(spacing: 8) {
+                            Button(lockScreen.isScreenSaverInstalled ? "Cài lại / Cập nhật" : "Cài đặt Màn hình chờ") {
+                                lockScreen.writeScreenSaverSnapshot(events: syncManager.events)
+                                lockScreen.installScreenSaver()
+                            }
+                            if lockScreen.isScreenSaverInstalled {
+                                Button("Mở Cài đặt") {
+                                    lockScreen.openScreenSaverSettings()
+                                }
+                                Button("Gỡ", role: .destructive) {
+                                    lockScreen.removeScreenSaver()
+                                }
+                            }
+                        }
+                        if !lockScreen.saverStatus.isEmpty {
+                            Text(lockScreen.saverStatus)
+                                .font(.caption2)
+                                .foregroundColor(.accentColor)
+                        }
+                    }
                 }
 
                 groupCard(title: "Mẹo sử dụng") {
